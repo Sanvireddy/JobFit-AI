@@ -24,3 +24,4 @@ job_detail.json
 *.index
 app/finetuning/*.jsonl
 outputs/
+*.index.meta.json
