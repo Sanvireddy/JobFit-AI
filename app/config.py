@@ -20,8 +20,18 @@ EXTRACTION_PROMPT_PATH = ROOT_DIR / "app" / "llm" / "prompts" / "extraction_prom
 
 # --- Models ----------------------------------------------------------------
 # Sentence-transformers model used for job/resume embeddings.
-EMBEDDING_MODEL_NAME = os.environ.get("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
-EMBEDDING_DIMENSIONS = 384  # output dimension of all-MiniLM-L6-v2
+# bge-m3 reads up to 8,192 tokens and is multilingual (English and German JDs).
+# The previous default, all-MiniLM-L6-v2, silently truncated input at 256 word
+# pieces, so it only saw roughly the first fifth of a typical job description.
+EMBEDDING_MODEL_NAME = os.environ.get("EMBEDDING_MODEL", "BAAI/bge-m3")
+
+# Upper bound on tokens the embedding model reads per text; longer text is
+# truncated (and logged). It can only lower the model's own limit, never raise it.
+EMBEDDING_MAX_TOKENS = int(os.environ.get("EMBEDDING_MAX_TOKENS", "8192"))
+
+# The vector dimension is read from the loaded model, not hard-coded, so
+# swapping EMBEDDING_MODEL cannot leave a mismatched index behind.
+FAISS_INDEX_META_PATH = ROOT_DIR / "job_desc.index.meta.json"
 
 # Local Ollama model used for structured metadata extraction.
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")

@@ -211,6 +211,19 @@ def get_jobs_without_embeddings() -> List[Tuple[str, str]]:
     return [(row["job_id"], row["description"]) for row in rows]
 
 
+def clear_faiss_indices() -> int:
+    """Forget every job's FAISS position, so all jobs get re-embedded.
+
+    Used when rebuilding the index with a new embedding model. Returns the
+    number of rows cleared.
+    """
+    with _connect() as conn:
+        cursor = conn.execute(
+            "UPDATE scraped_jobs SET faiss_index = NULL WHERE faiss_index IS NOT NULL"
+        )
+        return cursor.rowcount
+
+
 def set_faiss_index(job_id: str, faiss_index: int) -> None:
     with _connect() as conn:
         conn.execute(
