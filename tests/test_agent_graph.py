@@ -1,5 +1,7 @@
 """Graph wiring tests with a fake model — no API keys, DB, or network needed."""
 
+from types import SimpleNamespace
+
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
@@ -159,6 +161,56 @@ def test_parallel_tool_calls_merge_and_human_review_approves(monkeypatch):
 
     final = graph.invoke(Command(resume={"42": "y"}), config)
     assert final["applications"]["42"].status == "applied"
+
+
+def test_cover_letter_failure_marks_job_failed_and_keeps_resume(monkeypatch):
+    """A generator error becomes a "failed" tool reply instead of a crash."""
+    monkeypatch.setattr(nodes, "find_jobs", lambda *a, **kw: [fake_match()])
+    monkeypatch.setattr(
+        tools_mod, "_review_draft", lambda *a, **kw: DraftReview(approved=True)
+    )
+
+    def flaky_generate(system_prompt, user_prompt):
+        if system_prompt == tools_mod.COVER_LETTER_SYSTEM_PROMPT:
+            raise RuntimeError("Groq rate limit")
+        return "DRAFT"
+
+    monkeypatch.setattr(tools_mod, "_groq_generate", flaky_generate)
+
+    model = FakeToolCallModel([
+        {"name": "tailor_resume", "args": {"job_id": "42"}, "id": "c1"},
+        {"name": "write_cover_letter", "args": {"job_id": "42"}, "id": "c2"},
+    ])
+    graph = build_graph(model=model, tools=TOOLS, checkpointer=MemorySaver())
+    state = graph.invoke(
+        initial_state("my resume"), {"configurable": {"thread_id": "t-fail"}}
+    )
+
+    artifact = state["artifacts"]["42"]
+    assert artifact.tailored_resume == "DRAFT"
+    assert artifact.cover_letter is None
+    record = state["applications"]["42"]
+    assert record.status == "failed"
+    assert "Groq rate limit" in record.notes
+
+
+def test_generation_tool_returns_failed_message(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("Groq down")
+
+    monkeypatch.setattr(tools_mod, "_generate_reviewed", boom)
+    result = tools_mod.write_cover_letter.func(
+        job_id="42",
+        state={"matches": [fake_match()],
+               "candidate": SimpleNamespace(resume_text="r")},
+        tool_call_id="c9",
+    )
+    message = result.update["messages"][0]
+    assert message.status == "error"
+    assert "Failed to generate the cover letter" in message.content
+    assert "Groq down" in message.content
+    assert result.update["applications"]["42"].status == "failed"
+    assert "artifacts" not in result.update
 
 
 def test_human_review_skips_unapproved_jobs(monkeypatch):

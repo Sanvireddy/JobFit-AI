@@ -494,6 +494,26 @@ def research_company(company_name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _generation_failed(
+    job_id: str, kind: str, exc: Exception, tool_call_id: str
+) -> Command:
+    """Reply for a generation tool whose LLM call raised.
+
+    Marks the job ``failed`` and tells the agent what broke, instead of letting
+    the exception crash the ToolNode. Artifacts already written for this job
+    (e.g. a resume from a sibling call) are left untouched.
+    """
+    return Command(update={
+        "applications": {job_id: ApplicationRecord(
+            job_id=job_id, status="failed",
+            notes=f"{kind} generation failed: {exc}")},
+        "messages": [ToolMessage(
+            f"Failed to generate the {kind} for job {job_id}: "
+            f"{type(exc).__name__}: {exc}",
+            tool_call_id=tool_call_id, status="error")],
+    })
+
+
 @tool
 def tailor_resume(
     job_id: str,
@@ -515,12 +535,15 @@ def tailor_resume(
             f"No shortlisted job with a description for job_id={job_id}.",
             tool_call_id=tool_call_id)]})
 
-    draft, review = _generate_reviewed(
-        "tailored resume",
-        TAILOR_RESUME_SYSTEM_PROMPT,
-        match.description,
-        state["candidate"].resume_text,
-    )
+    try:
+        draft, review = _generate_reviewed(
+            "tailored resume",
+            TAILOR_RESUME_SYSTEM_PROMPT,
+            match.description,
+            state["candidate"].resume_text,
+        )
+    except Exception as exc:
+        return _generation_failed(job_id, "resume", exc, tool_call_id)
 
     return Command(update={
         "artifacts": {job_id: TailoredArtifacts(
@@ -555,12 +578,15 @@ def write_cover_letter(
             f"No shortlisted job with a description for job_id={job_id}.",
             tool_call_id=tool_call_id)]})
 
-    draft, review = _generate_reviewed(
-        "cover letter",
-        COVER_LETTER_SYSTEM_PROMPT,
-        match.description,
-        state["candidate"].resume_text,
-    )
+    try:
+        draft, review = _generate_reviewed(
+            "cover letter",
+            COVER_LETTER_SYSTEM_PROMPT,
+            match.description,
+            state["candidate"].resume_text,
+        )
+    except Exception as exc:
+        return _generation_failed(job_id, "cover letter", exc, tool_call_id)
 
     return Command(update={
         "artifacts": {job_id: TailoredArtifacts(

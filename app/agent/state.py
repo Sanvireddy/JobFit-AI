@@ -164,6 +164,7 @@ ApplicationStatus = Literal[
     "applied",
     "skipped",
     "expired",
+    "failed",
 ]
 
 
