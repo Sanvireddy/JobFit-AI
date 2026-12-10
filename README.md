@@ -21,7 +21,7 @@ LinkedIn (Voyager API)
       │      └─ Ollama (qwen2.5:7b) → validated JobMetadata → job_metadata table
       │
       └── app/ingestion/build_index.py
-             └─ sentence-transformers (all-MiniLM-L6-v2) → FAISS index
+             └─ sentence-transformers (BAAI/bge-m3) → FAISS index
                 (vector position stored back on each scraped_jobs row)
 ```
 
@@ -130,7 +130,8 @@ cp .env.example .env   # then edit .env and set GROQ_API_KEY=gsk_...
 | `GROQ_API_KEY` | Agent reasoning model (required for the agent) | — |
 | `GROQ_MODEL` | Override the Groq model | `llama-3.3-70b-versatile` |
 | `OLLAMA_MODEL` | Local extraction model | `qwen2.5:7b` |
-| `EMBEDDING_MODEL` | sentence-transformers model | `all-MiniLM-L6-v2` |
+| `EMBEDDING_MODEL` | sentence-transformers model (after changing it, rebuild with `python -m app.ingestion.build_index --rebuild`) | `BAAI/bge-m3` |
+| `EMBEDDING_MAX_TOKENS` | Max tokens the embedding model reads per text; longer text is truncated and logged | `8192` |
 | `LINKEDIN_EMAIL` / `LINKEDIN_PASSWORD` | Scraper login | falls back to gitignored `logins.csv` |
 
 ## Running the pipeline
@@ -211,6 +212,7 @@ Every description fits within an 8,192-token context window (max ≈ 5,900).
 
 ## Findings, Limitations & future work
 
+- **Embedding input limit (fixed):** the original model, `all-MiniLM-L6-v2`, reads at most 256 word pieces and silently drops the rest. With job descriptions averaging ~1,140 tokens, it embedded only about the first fifth of each one (often the company introduction rather than the requirements), and the same cut applied to the resume. The default is now `BAAI/bge-m3`, which reads up to 8,192 tokens and is multilingual, so every description fits (max ≈ 5,900 tokens). Truncation is now counted and logged, and the index records which model built it, so a model change without a rebuild fails with a clear message instead of mixing vector spaces. Its effect on retrieval quality still needs measuring against the old model (see below).
 - **Single-vector representation for job descriptions:** The current retrieval pipeline represents each job description using a single embedding. Since job descriptions contain multiple types of information—such as skills, experience requirements, responsibilities, and other constraints—a single embedding may not represent every requirement equally well. This is a known area for improvement. A future evaluation will compare the current full-document representation against section-level or chunk-based representations using retrieval metrics such as **MRR and NDCG** to determine whether the representation affects retrieval quality.
 - **Context window (local Ollama):** since the model runs locally, set `num_ctx` to what the task actually needs rather than the maximum. A larger window allocates more memory (KV cache) and slows inference even when unused, so size it to the input (one JD + prompt + output fits comfortably in 8,192, Qwen2.5-7B supports up to 32,768).
 - **Check Ollama's default:** Ollama applies a low default `num_ctx` (2,048, or 4,096 in newer versions) regardless of the model's real limit, and **silently truncates** input that exceeds it — no error. At the 2,048 default, ~4% of the current job descriptions would be truncated. Set it explicitly in the call: `ollama.chat(..., options={"num_ctx": 8192})`.
